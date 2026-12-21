@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -58,11 +59,12 @@ type Argp struct {
 	Cmd
 	Description string
 
-	parent *Argp
-	name   string
-	vars   []*Var
-	cmds   map[string]*Argp
-	help   bool
+	parent   *Argp
+	name     string
+	vars     []*Var
+	cmdNames []string
+	cmds     []*Argp
+	help     bool
 
 	Error *log.Logger
 }
@@ -78,7 +80,6 @@ func NewCmd(cmd Cmd, description string) *Argp {
 		Cmd:         cmd,
 		Description: description,
 		name:        filepath.Base(os.Args[0]),
-		cmds:        map[string]*Argp{},
 	}
 	if cmd != nil {
 		v := reflect.ValueOf(cmd)
@@ -193,7 +194,8 @@ func NewCmd(cmd Cmd, description string) *Argp {
 
 // AddCmd adds a sub command
 func (argp *Argp) AddCmd(cmd Cmd, name, description string) *Argp {
-	if _, ok := argp.cmds[name]; ok {
+	name = strings.ToLower(name)
+	if slices.Contains(argp.cmdNames, name) {
 		panic(fmt.Sprintf("command already exists: %v", name))
 	} else if len(name) == 0 || name[0] == '-' {
 		panic("invalid command name")
@@ -202,7 +204,8 @@ func (argp *Argp) AddCmd(cmd Cmd, name, description string) *Argp {
 	sub := NewCmd(cmd, description)
 	sub.parent = argp
 	sub.name = name
-	argp.cmds[strings.ToLower(name)] = sub
+	argp.cmdNames = append(argp.cmdNames, name)
+	argp.cmds = append(argp.cmds, sub)
 	return sub
 }
 
@@ -523,22 +526,19 @@ func (argp *Argp) PrintHelp() {
 	if 0 < len(argp.cmds) {
 		fmt.Printf("\nCommands:\n")
 		nMax := 0
-		cmds := []string{}
-		for cmd := range argp.cmds {
+		for _, cmd := range argp.cmdNames {
 			if nMax < 2+len(cmd) {
 				nMax = 2 + len(cmd)
 			}
-			cmds = append(cmds, cmd)
 		}
-		sort.Strings(cmds)
 
 		if 28 < nMax {
 			nMax = 28
 		} else if nMax < 10 {
 			nMax = 10
 		}
-		for _, cmd := range cmds {
-			sub := argp.cmds[cmd]
+		for i, cmd := range argp.cmdNames {
+			sub := argp.cmds[i]
 			n := 2 + len(cmd)
 			fmt.Printf("  %s", cmd)
 			if nMax < n {
@@ -655,15 +655,6 @@ func (argp *Argp) findRest() *Var {
 }
 
 func (argp *Argp) parse(args []string) (*Argp, []string, error) {
-	// sub commands
-	if 0 < len(args) {
-		for cmd, sub := range argp.cmds {
-			if cmd == strings.ToLower(args[0]) {
-				return sub.parse(args[1:])
-			}
-		}
-	}
-
 	// set defaults
 	for _, v := range argp.vars {
 		if v.Default != nil {
@@ -673,7 +664,7 @@ func (argp *Argp) parse(args []string) (*Argp, []string, error) {
 		}
 	}
 
-	rest := []string{}
+	var rest []string
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {
@@ -741,6 +732,13 @@ func (argp *Argp) parse(args []string) (*Argp, []string, error) {
 				}
 			}
 		} else if 0 < len(arg) {
+			for j, cmd := range argp.cmdNames {
+				if cmd == strings.ToLower(arg) {
+					argp2, args2, err := argp.cmds[j].parse(args[i+1:])
+					argp2.help = argp.help
+					return argp2, args2, err
+				}
+			}
 			rest = append(rest, arg)
 		}
 	}
@@ -768,10 +766,9 @@ func (argp *Argp) parse(args []string) (*Argp, []string, error) {
 	//	}
 	//}
 
-	// rest arguments
-	v := argp.findRest()
 	rest = rest[index:]
-	if v != nil {
+	if v := argp.findRest(); v != nil {
+		// rest arguments
 		v.Set(rest)
 		rest = rest[:0]
 		v.isSet = true
