@@ -735,7 +735,9 @@ func (argp *Argp) parse(args []string) (*Argp, []string, error) {
 			for j, cmd := range argp.cmdNames {
 				if cmd == strings.ToLower(arg) {
 					argp2, args2, err := argp.cmds[j].parse(args[i+1:])
-					argp2.help = argp.help
+					if argp.help {
+						argp2.help = true
+					}
 					return argp2, args2, err
 				}
 			}
